@@ -38,6 +38,7 @@ Restart Claude Code and the skills appear in the `/` menu. Make sure `~/.local/b
 | `aicheck <file>` | Scores a draft for AI-writing patterns. Under 15 ships. |
 | `brief-check <draft.md>` | Flags words the repo's `.agents/product-marketing.md` says to avoid. |
 | `hook-check <spec.json>` | Jev scores each headline out of 10 as the reader would see it. |
+| `sleepytoken-setup [hour] [wake]` | Installs [sleepytoken](https://github.com/erkamyaman/sleepytoken) and runs it every night (2am to 07:30 unless you pass other times). It spends what is left of your Claude and Codex usage building ideas from your own sessions and notes, in `~/sleepytoken`, and never pushes or sends anything. |
 
 ## Keys and access
 

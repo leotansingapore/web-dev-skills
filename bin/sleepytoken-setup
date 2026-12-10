@@ -1,0 +1,69 @@
+#!/bin/bash
+# sleepytoken-setup: install sleepytoken (github.com/erkamyaman/sleepytoken, MIT) on this Mac
+# and run it every night with launchd, using the agent logins already on this machine.
+# Usage: sleepytoken-setup [START_HOUR] [WAKE]      defaults: 2 07:30  (2am until 07:30)
+# Re-run any time to upgrade to the latest release; an existing ~/.sleepytoken/config.toml is kept.
+set -euo pipefail
+START=${1:-2}; WAKE=${2:-07:30}
+BIN="$HOME/.local/bin"; CFG="$HOME/.sleepytoken/config.toml"
+mkdir -p "$BIN" "$HOME/.sleepytoken" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
+
+case "$(uname -m)" in arm64) T=aarch64-apple-darwin ;; x86_64) T=x86_64-apple-darwin ;; *) echo "unsupported CPU $(uname -m)" >&2; exit 1 ;; esac
+TAG=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/erkamyaman/sleepytoken/releases/latest); TAG=${TAG##*/}
+F="sleepytoken-$TAG-$T.tar.gz"; U="https://github.com/erkamyaman/sleepytoken/releases/download/$TAG"
+D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
+curl -fsSL -o "$D/$F" "$U/$F"; curl -fsSL -o "$D/SHA256SUMS" "$U/SHA256SUMS"
+(cd "$D" && grep "  $F\$" SHA256SUMS | shasum -a 256 -c - >/dev/null) || { echo "checksum mismatch for $F, not installing" >&2; exit 1; }
+tar -xzf "$D/$F" -C "$D"
+install -m 755 "$D/${F%.tar.gz}/sleepytoken" "$BIN/sleepytoken"
+xattr -d com.apple.quarantine "$BIN/sleepytoken" 2>/dev/null || true
+echo "installed sleepytoken $TAG to $BIN/sleepytoken"
+
+# Claude goes through claude-resilient.sh where it exists (account rotation); deploy and
+# messaging CLIs are denied on top of sleepytoken's own git push / gh / publish blocks.
+if [ ! -f "$CFG" ]; then
+  CLAUDE=claude; [ -x "$BIN/claude-resilient.sh" ] && CLAUDE="$BIN/claude-resilient.sh"
+  cat > "$CFG" <<EOF
+wake = "$WAKE"
+
+[agents.claude]
+command = ["$CLAUDE", "-p", "{prompt}", "--permission-mode", "acceptEdits",
+  "--allowedTools", "Bash", "Read", "Edit", "Write", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite",
+  "--disallowedTools", "Bash(git push:*)", "Bash(gh:*)", "Bash(npm publish:*)", "Bash(cargo publish:*)",
+  "Bash(vercel:*)", "Bash(npx vercel:*)", "Bash(supabase:*)", "Bash(npx supabase:*)",
+  "Bash(at-sql:*)", "Bash(lark-cli:*)", "Bash(team-posts:*)"]
+EOF
+  echo "wrote $CFG (claude = $CLAUDE)"
+fi
+
+# Nightly job. The hour check stops a run that launchd fires late (a Mac asleep at START
+# runs missed jobs on wake) from spending usage through the working day.
+L="com.$(id -un).sleepytoken"; P="$HOME/Library/LaunchAgents/$L.plist"
+cat > "$P" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>$L</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/zsh</string><string>-c</string>
+		<string>h=\$(date +%k); (( (h - $START + 24) % 24 &lt; 3 )) || { echo "\$(date) skipped: fired outside the night window"; exit 0; }; exec "$BIN/sleepytoken" run --until $WAKE</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key><string>$BIN:$PATH</string>
+		<key>HOME</key><string>$HOME</string>
+	</dict>
+	<key>StartCalendarInterval</key>
+	<dict><key>Hour</key><integer>$START</integer><key>Minute</key><integer>0</integer></dict>
+	<key>StandardOutPath</key><string>$HOME/Library/Logs/sleepytoken.log</string>
+	<key>StandardErrorPath</key><string>$HOME/Library/Logs/sleepytoken.log</string>
+</dict>
+</plist>
+EOF
+plutil -lint "$P" >/dev/null
+launchctl bootout "gui/$(id -u)/$L" 2>/dev/null || true
+launchctl bootstrap "gui/$(id -u)" "$P"
+echo "scheduled $L: every night at $START:00 until $WAKE (log ~/Library/Logs/sleepytoken.log)"
+"$BIN/sleepytoken" status || true
