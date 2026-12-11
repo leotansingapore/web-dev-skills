@@ -38,6 +38,8 @@ fi
 
 # Nightly job. The hour check stops a run that launchd fires late (a Mac asleep at START
 # runs missed jobs on wake) from spending usage through the working day.
+# bash stays the parent (no exec): macOS judges file access by the job's starter, so sleepytoken
+# gets bash's Full Disk Access; exec'd, it had none and sat on a Documents prompt all night (12-11).
 L="com.$(id -un).sleepytoken"; P="$HOME/Library/LaunchAgents/$L.plist"
 cat > "$P" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -47,8 +49,8 @@ cat > "$P" <<EOF
 	<key>Label</key><string>$L</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/bin/zsh</string><string>-c</string>
-		<string>h=\$(date +%k); (( (h - $START + 24) % 24 &lt; 3 )) || { echo "\$(date) skipped: fired outside the night window"; exit 0; }; exec "$BIN/sleepytoken" run --until $WAKE</string>
+		<string>/bin/bash</string><string>-c</string>
+		<string>h=\$(date +%k); (( (h - $START + 24) % 24 &lt; 3 )) || { echo "\$(date) skipped: fired outside the night window"; exit 0; }; "$BIN/sleepytoken" run --until $WAKE; exit \$?</string>
 	</array>
 	<key>EnvironmentVariables</key>
 	<dict>
